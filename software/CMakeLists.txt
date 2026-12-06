@@ -43,17 +43,22 @@ include(pico_sdk_import.cmake)
 project(radioberry C CXX ASM)
 
 set(RADIOBERRY_APPLICATION "protocol1_w5500" CACHE STRING
-    "Application to build (protocol1_w5500, radioberry_websdr or gateware_loader)")
+    "Application to build (protocol1_w5500, radioberry_websdr, gateware_loader or iperf_w5500)")
 set_property(CACHE RADIOBERRY_APPLICATION PROPERTY STRINGS
-    protocol1_w5500 radioberry_websdr gateware_loader)
+    protocol1_w5500 radioberry_websdr gateware_loader iperf_w5500)
+# clk_sys = clk_peri in kHz for protocol1_w5500 and iperf_w5500. The W5500 SPI
+# clock is clk_peri / 4 here: 150000 -> 37.5 MHz, 180000 -> 45 MHz.
+set(RADIOBERRY_SYS_CLK_KHZ "180000" CACHE STRING
+    "System clock in kHz for protocol1_w5500 and iperf_w5500")
+set_property(CACHE RADIOBERRY_SYS_CLK_KHZ PROPERTY STRINGS 150000 180000)
 set(RADIOBERRY_FPGA_VARIANT "CL025" CACHE STRING
     "Assembled Cyclone 10 LP FPGA variant (CL016 or CL025)")
 set_property(CACHE RADIOBERRY_FPGA_VARIANT PROPERTY STRINGS CL016 CL025)
 
-if(NOT RADIOBERRY_APPLICATION MATCHES "^(protocol1_w5500|radioberry_websdr|gateware_loader)$")
+if(NOT RADIOBERRY_APPLICATION MATCHES "^(protocol1_w5500|radioberry_websdr|gateware_loader|iperf_w5500)$")
     message(FATAL_ERROR
         "Invalid RADIOBERRY_APPLICATION='${RADIOBERRY_APPLICATION}'. "
-        "Choose protocol1_w5500, radioberry_websdr or gateware_loader.")
+        "Choose protocol1_w5500, radioberry_websdr, gateware_loader or iperf_w5500.")
 endif()
 # Initialise the Raspberry Pi Pico SDK
 pico_sdk_init()
@@ -78,9 +83,13 @@ add_compile_options(
         )
 
 # Ethernet application dependencies
+option(RADIOBERRY_W5500_SPI_DMA "Move W5500 SPI bursts with DMA instead of the CPU" OFF)
 if(NOT RADIOBERRY_APPLICATION STREQUAL "gateware_loader")
     add_subdirectory(${CMAKE_SOURCE_DIR}/libraries)
     add_subdirectory(${PORT_DIR})
+    if(RADIOBERRY_W5500_SPI_DMA)
+        target_compile_definitions(IOLIBRARY_FILES PUBLIC USE_SPI_DMA)
+    endif()
 endif()
 
 # Add executable. Default name is the project name, version 0.1
@@ -98,6 +107,8 @@ elseif(RADIOBERRY_APPLICATION STREQUAL "radioberry_websdr")
     # A complete FFT window per buffer gives RX 21.3 ms of DMA capacity.
     # Protocol 1 retains its original 126-pair packet buffers.
     target_compile_definitions(rb_radio PUBLIC STREAM_RX_DMA_IQ_PAIRS=512u)
+elseif(RADIOBERRY_APPLICATION STREQUAL "iperf_w5500")
+    add_subdirectory(components/network)
 endif()
 
 if(RADIOBERRY_APPLICATION STREQUAL "protocol1_w5500")
@@ -132,6 +143,7 @@ target_include_directories(radioberry PRIVATE
          ${CMAKE_CURRENT_LIST_DIR}/applications/protocol1_w5500
          ${CMAKE_CURRENT_LIST_DIR}/port
  )
+target_compile_definitions(radioberry PRIVATE RB_SYS_CLK_KHZ=${RADIOBERRY_SYS_CLK_KHZ}u)
 
     pico_add_extra_outputs(radioberry)
 elseif(RADIOBERRY_APPLICATION STREQUAL "radioberry_websdr")
@@ -194,5 +206,20 @@ elseif(RADIOBERRY_APPLICATION STREQUAL "gateware_loader")
     pico_enable_stdio_uart(gateware_loader_example 0)
     pico_enable_stdio_usb(gateware_loader_example 1)
     pico_add_extra_outputs(gateware_loader_example)
+elseif(RADIOBERRY_APPLICATION STREQUAL "iperf_w5500")
+    add_executable(iperf_w5500
+        applications/iperf_w5500/main.c
+    )
+    pico_set_program_name(iperf_w5500 "iperf_w5500")
+    pico_set_program_version(iperf_w5500 "0.1")
+    pico_enable_stdio_uart(iperf_w5500 0)
+    pico_enable_stdio_usb(iperf_w5500 1)
+    target_compile_definitions(iperf_w5500 PRIVATE RB_SYS_CLK_KHZ=${RADIOBERRY_SYS_CLK_KHZ}u)
+    target_link_libraries(iperf_w5500 PRIVATE
+        pico_stdlib
+        hardware_clocks
+        radioberry::w5500
+    )
+    pico_add_extra_outputs(iperf_w5500)
 endif()
 

@@ -230,9 +230,56 @@ void wizchip_spi_initialize(void)
     printf("SPI requested: %d MHz\r\n", SPI_CLK);
     printf("SPI actual: %u Hz\r\n", actual_spi);
 
+    /* SPI mode 3 (CPOL=1, CPHA=1); the W5500 supports modes 0 and 3. In
+       mode 0 the PL022 inserts an idle gap after every byte, so a burst
+       reaches only ~83 % of the SPI clock; in mode 3 bytes run back to back.
+       -DWIZ_SPI_MODE3=0 restores mode 0. */
+#ifndef WIZ_SPI_MODE3
+#define WIZ_SPI_MODE3 1
+#endif
+#if WIZ_SPI_MODE3
+    spi_set_format(SPI_PORT, 8, SPI_CPOL_1, SPI_CPHA_1, SPI_MSB_FIRST);
+    printf("SPI mode: 3\r\n");
+#else
+    printf("SPI mode: 0\r\n");
+#endif
+
     gpio_set_function(PIN_SCK, GPIO_FUNC_SPI);
     gpio_set_function(PIN_MOSI, GPIO_FUNC_SPI);
     gpio_set_function(PIN_MISO, GPIO_FUNC_SPI);
+
+    /* Pad tuning for SCK/MOSI (driven by the RP2350). MISO is driven by the
+       W5500, so its pad drive settings have no effect.
+       Override at build time, e.g.:
+         -DWIZ_SPI_PAD_TUNE=0                      (SDK defaults: 4 mA, slow)
+         -DWIZ_SPI_DRIVE=GPIO_DRIVE_STRENGTH_12MA
+         -DWIZ_SPI_SLEW=GPIO_SLEW_RATE_SLOW
+       Without series resistors, check SCK/MOSI with a scope for overshoot. */
+#ifndef WIZ_SPI_PAD_TUNE
+#define WIZ_SPI_PAD_TUNE 1
+#endif
+#ifndef WIZ_SPI_DRIVE
+#define WIZ_SPI_DRIVE GPIO_DRIVE_STRENGTH_8MA
+#endif
+#ifndef WIZ_SPI_SLEW
+#define WIZ_SPI_SLEW GPIO_SLEW_RATE_FAST
+#endif
+/* MISO input Schmitt trigger (hysteresis), on by default as in the SDK.
+   Turning it off saves a little input delay, but did not make 50 MHz work. */
+#ifndef WIZ_SPI_MISO_SCHMITT
+#define WIZ_SPI_MISO_SCHMITT 1
+#endif
+#if WIZ_SPI_PAD_TUNE
+    gpio_set_drive_strength(PIN_SCK,  WIZ_SPI_DRIVE);
+    gpio_set_drive_strength(PIN_MOSI, WIZ_SPI_DRIVE);
+    gpio_set_slew_rate(PIN_SCK,  WIZ_SPI_SLEW);
+    gpio_set_slew_rate(PIN_MOSI, WIZ_SPI_SLEW);
+    gpio_set_input_hysteresis_enabled(PIN_MISO, WIZ_SPI_MISO_SCHMITT);
+    printf("SPI pads: drive=%d (0=2mA,1=4mA,2=8mA,3=12mA) slew=%s miso_schmitt=%s\r\n",
+           (int)gpio_get_drive_strength(PIN_SCK),
+           gpio_get_slew_rate(PIN_SCK) == GPIO_SLEW_RATE_FAST ? "fast" : "slow",
+           gpio_is_input_hysteresis_enabled(PIN_MISO) ? "on" : "off");
+#endif
 
 #if (PIN_MISO <= 31) && (PIN_MOSI <= 31) && (PIN_SCK <= 31)
     bi_decl(bi_3pins_with_func(PIN_MISO, PIN_MOSI, PIN_SCK, GPIO_FUNC_SPI));

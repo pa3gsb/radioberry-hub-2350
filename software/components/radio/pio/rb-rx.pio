@@ -45,6 +45,13 @@ poll_ready:
 
 
 % c-sdk {
+#include "hardware/clocks.h"
+
+/* Max RX PIO clock (was clkdiv 2.0 at 150 MHz clk_sys). The divider is
+   rounded up to an integer: never faster than this, and no fractional jitter
+   on the clock to the FPGA. 150 MHz -> 75 MHz, 180 MHz -> 60 MHz. */
+#define RB_RX_PIO_CLK_HZ 75000000u
+
 static inline void rx_iq_sample_program_init(PIO pio, uint sm, uint offset) {
 
 //
@@ -74,7 +81,8 @@ static inline void rx_iq_sample_program_init(PIO pio, uint sm, uint offset) {
 //
     pio_sm_config c = rx_iq_sample_program_get_default_config(offset);	
 
-    sm_config_set_clkdiv(&c, 2.0f);								// max clock speed.
+    sm_config_set_clkdiv_int_frac(&c,
+        (uint16_t)((clock_get_hz(clk_sys) + RB_RX_PIO_CLK_HZ - 1u) / RB_RX_PIO_CLK_HZ), 0);	// <= 75 MHz.
     
 	sm_config_set_sideset_pins(&c, 6);							// set sideset for pin 6; clock out.
 	

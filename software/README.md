@@ -32,6 +32,30 @@ application appears under **`software/build-cl025/`**:
 | `protocol1_w5500` | OpenHPSDR Protocol 1 receiver | `radioberry.uf2` |
 | `radioberry_websdr` | Browser receiver with AM, USB and LSB audio | `radioberry_websdr.uf2` |
 | `gateware_loader` | Load the FPGA gateware | `gateware_loader_example.uf2` |
+| `iperf_w5500` | W5500 throughput test with iperf 2 on the PC | `iperf_w5500.uf2` |
+
+`RADIOBERRY_SYS_CLK_KHZ` sets the system clock for `protocol1_w5500` and
+`iperf_w5500`; the W5500 SPI clock is a quarter of it (`150000` gives
+37.5 MHz, `180000` gives 45 MHz). 50 MHz (200 MHz) fails the W5500 version
+check on this board.
+
+### iperf_w5500
+
+The test uses the same SPI, socket 0 buffer (8 KB) and DHCP as Protocol 1,
+without the FPGA. Install **iperf 2** on the PC (not iperf3) and type a
+command in the serial monitor:
+
+| Serial command | Direction | Run on the PC first |
+|---|---|---|
+| `u <pc-ip> 10 0 1470` | UDP board → PC, as fast as possible | `iperf -s -u -i 1` |
+| `p1 <pc-ip> 2 192 10` | P1 stream for 2 slices at 192 kHz | `iperf -s -u -i 1 -l 1032` |
+| `t <pc-ip> 10` | TCP board → PC | `iperf -s -i 1` |
+| `udp` (default) | UDP PC → board | `iperf -c <board-ip> -u -b 40M -i 1` |
+| `tcp` | TCP PC → board | `iperf -c <board-ip> -i 1` |
+
+The board prints Mbit/s, packets/s and the time spent in `sendto()` each
+second; the iperf server on the PC reports loss and jitter. Type `q` to stop
+a send test.
 
 For **WebSDR on CL025**, select `radioberry_websdr` and `CL025`. The result
 is **`software/build-cl025/radioberry_websdr.uf2`**.

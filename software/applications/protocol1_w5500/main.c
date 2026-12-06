@@ -272,7 +272,19 @@ void core1_main(void)
     }
 }
 
+/* clk_sys (and clk_peri, which follows it) in kHz. The W5500 SPI clock is
+   clk_peri / even divider: 150 MHz -> 37.5, 180 MHz -> 45, 200 MHz -> 50 MHz
+   (divider 4). Above 150 MHz the RP2350 runs beyond its rated clock.
+   Override at build time with -DRB_SYS_CLK_KHZ=150000. */
+#ifndef RB_SYS_CLK_KHZ
+#define RB_SYS_CLK_KHZ 180000u
+#endif
+
 int main() {
+    set_sys_clock_khz(RB_SYS_CLK_KHZ, true);
+    /* set_sys_clock_khz() leaves clk_peri on pll_usb (48 MHz); run it from clk_sys. */
+    clock_configure(clk_peri, 0, CLOCKS_CLK_PERI_CTRL_AUXSRC_VALUE_CLK_SYS,
+                    RB_SYS_CLK_KHZ * 1000u, RB_SYS_CLK_KHZ * 1000u);
     stdio_init_all();
     sleep_ms(100);
 
@@ -392,15 +404,20 @@ int main() {
         stream_tx_dma_stats_t txs = radio_stats.tx;
 
         printf(
-        "pps=%lu iq/s=%lu sent=%lu fail=%lu q=%lu "
+        "nrx=%u rate=%ukHz c0=%08lx "
+        "pps=%lu iq/s=%lu sent=%lu fail=%lu q=%lu qfull=%lu "
         "dma_done=%lu dma_stall=%lu dropped=%lu invalid=%lu "
         "tx_ok=%lu tx_drop=%lu tx_bad=%lu tx_dma_done=%lu tx_dma_stall=%lu tx_udr=%lu "
         "tx_en=%lu tx_act=%lu tx_loop=%lu tx_rdy=%lu\n",
+        (unsigned)active_receiver_count_shared,
+        48u << ((hpsdr.commands[0] >> 24) & 0x03u),   /* C1 bits 1:0: 48/96/192/384 kHz */
+        (unsigned long)hpsdr.commands[0],             /* raw C1..C4 of address 0 */
         sent_delta,
         iq_per_sec,
         sent,
         fail,
         q_level,
+        core1_wait_shared,
         ds.completed_buffers,
         ds.stalled_transfers,
         core1_dropped_shared,

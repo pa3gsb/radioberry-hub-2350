@@ -162,7 +162,25 @@ int w5500_udp_sendto(
 static int transport_open(void *context, uint16_t local_port)
 {
     w5500_udp_t *udp = context;
+    udp->local_port = local_port;
+    udp->send_pending = false;
+    udp->dest_set = false;
     return w5500_udp_open(udp->socket, local_port);
+}
+
+/* Wait for the SEND issued by the previous transport_send(). Returns false
+   when it timed out (no ARP answer from the destination). */
+static bool transport_send_wait(w5500_udp_t *udp)
+{
+    if (!udp->send_pending) {
+        return true;
+    }
+    uint8_t ir;
+    while (((ir = getSn_IR(udp->socket)) & (Sn_IR_SENDOK | Sn_IR_TIMEOUT)) == 0) {
+    }
+    setSn_IR(udp->socket, (Sn_IR_SENDOK | Sn_IR_TIMEOUT));
+    udp->send_pending = false;
+    return (ir & Sn_IR_SENDOK) != 0;
 }
 
 static int32_t transport_receive(void *context,
@@ -198,15 +216,50 @@ static int32_t transport_send(void *context,
                               const net_endpoint_t *destination)
 {
     w5500_udp_t *udp = context;
-    if (udp == NULL || buffer == NULL || destination == NULL ||
-        length > UINT16_MAX) {
+    if (udp == NULL || buffer == NULL || destination == NULL || length == 0u ||
+        length > getSn_TxMAX(udp->socket)) {
         return -1;
     }
-    return w5500_udp_sendto(udp->socket,
-                            buffer,
-                            (uint16_t)length,
-                            destination->ip,
-                            destination->port);
+    const uint8_t sn = udp->socket;
+    const uint16_t len = (uint16_t)length;
+
+    /* WIZnet sendto() waits for SEND_OK after every packet, i.e. until the
+       frame has left on the wire (~90 us for a 1032-byte P1 packet). Here the
+       packet is first written to the free part of the TX buffer, beyond
+       Sn_TX_WR, while the previous one is still being sent; only then do we
+       wait for its SEND_OK and issue the next SEND. */
+    while (getSn_TX_FSR(sn) < len) {
+    }
+    if (!udp->send_pending) {
+        udp->tx_wr = getSn_TX_WR(sn);
+    }
+    uint32_t addr = ((uint32_t)udp->tx_wr << 8) + (WIZCHIP_TXBUF_BLOCK(sn) << 3);
+    WIZCHIP_WRITE_BUF(addr, (uint8_t *)buffer, len);
+
+    if (!transport_send_wait(udp)) {
+        /* The previous packet was not delivered and its data is still in the
+           buffer; reopen the socket so it is not sent along with this one. */
+        (void)w5500_udp_open(sn, udp->local_port);
+        udp->dest_set = false;
+        return -1;
+    }
+
+    if (!udp->dest_set || memcmp(udp->dest_ip, destination->ip, 4) != 0 ||
+        udp->dest_port != destination->port) {
+        memcpy(udp->dest_ip, destination->ip, 4);
+        udp->dest_port = destination->port;
+        udp->dest_set = true;
+        setSn_DIPR(sn, udp->dest_ip);
+        setSn_DPORT(sn, udp->dest_port);
+    }
+
+    udp->tx_wr += len;
+    setSn_TX_WR(sn, udp->tx_wr);
+    setSn_CR(sn, Sn_CR_SEND);
+    while (getSn_CR(sn)) {
+    }
+    udp->send_pending = true;
+    return (int32_t)len;
 }
 
 void w5500_udp_transport_init(w5500_udp_t *udp,
@@ -217,6 +270,7 @@ void w5500_udp_transport_init(w5500_udp_t *udp,
         return;
     }
 
+    memset(udp, 0, sizeof(*udp));
     udp->socket = socket;
     transport->context = udp;
     transport->open = transport_open;

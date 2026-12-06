@@ -18,8 +18,18 @@ typedef struct {
     bool use_dhcp;
 } w5500_network_config_t;
 
+/* UDP transport on one W5500 socket. Sends are pipelined: a send writes its
+   packet to the W5500 and returns without waiting for SEND_OK; the next send
+   waits for it. Use only the transport for this socket's sends, not
+   w5500_udp_sendto(). */
 typedef struct {
     uint8_t socket;
+    uint16_t local_port;
+    uint16_t tx_wr;           /* shadow of Sn_TX_WR while a SEND is pending */
+    bool send_pending;
+    bool dest_set;
+    uint8_t dest_ip[4];
+    uint16_t dest_port;
 } w5500_udp_t;
 
 bool w5500_network_init(const w5500_network_config_t *config);

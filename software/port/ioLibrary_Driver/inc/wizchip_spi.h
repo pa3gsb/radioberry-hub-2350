@@ -46,7 +46,10 @@
 #elif (DEVICE_BOARD_NAME == RBHUB2350)
 /* Hardware SPI0 - RBHUB2350 custom board */
 #define SPI_PORT spi0
-#define SPI_CLK  40
+#define SPI_CLK  50   /* 150 MHz clk_peri -> 37.5 MHz actual.
+                         45 MHz needs clk_peri = 180 MHz (see RB_SYS_CLK_KHZ).
+                         50 MHz (200 MHz clk_peri) fails: MISO read one bit late,
+                         also with 12 mA drive and MISO Schmitt off. */
 
 #define PIN_MISO 32
 #define PIN_CS   33
